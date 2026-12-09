@@ -1,0 +1,9 @@
+test_abstain (test_app.Tests.test_abstain) ... ok
+test_benchmark (test_app.Tests.test_benchmark) ... ok
+test_citation (test_app.Tests.test_citation) ... ok
+test_retrieval (test_app.Tests.test_retrieval) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.008s
+
+OK
