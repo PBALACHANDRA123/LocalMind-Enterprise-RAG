@@ -1,0 +1,13 @@
+{
+  "question": "What is our retention policy?",
+  "documents": [
+    {
+      "id": "policy",
+      "text": "Retention policy requires deletion after thirty days."
+    },
+    {
+      "id": "network",
+      "text": "Restart the gateway after maintenance."
+    }
+  ]
+}

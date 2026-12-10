@@ -1,24 +1,36 @@
-# LocalMind-Enterprise-RAG
+# LocalMind Enterprise RAG
 
-Local lexical retrieval with extractive answers and optional Ollama generation. English toy corpus; Japanese retrieval, PDF ingestion and LLM quality not validated.
+Search a local corpus and inspect the passages used as evidence.
 
-Independent AI-assisted portfolio prototype, not affiliated with THIRDWAVE.
+This offline extractive demo ranks English text with BM25 and returns verbatim passages with source IDs. It does not call a generative model or ingest PDF files. English tokenization and ranking are designed for the bundled sample rather than multilingual production use.
 
-## Run
+## Run locally
+
+Use Python 3.11 or later. The core demo uses only the Python standard library.
+
 ```sh
-python -m pip install -r requirements.txt
-python -m unittest -v
 python app.py
 ```
+
+Open http://127.0.0.1:8000 to edit the checked-in sample and run the analysis.
+
+```sh
+python -m unittest -v
+python benchmark.py
+docker build -t portfolio-app .
+docker run --rm -p 127.0.0.1:8000:8000 -v portfolio-data:/data portfolio-app
+```
+
 ## Architecture
+
 ```mermaid
 flowchart LR
- A[Input data] --> B[Processing engine]
- B --> C[Results]
- C --> D[Evaluation]
+  Browser[Browser] --> API[HTTP JSON API]
+  API --> Engine[Analysis engine]
+  API --> Store[SQLite run history]
+  Tests[Tests and benchmark] --> Engine
 ```
-## Evidence
-See benchmark.json and test-results.txt. Local tests only; Docker and hosted CI not executed.
 
-## 日本語
-個人学習用のプロトタイプです。実行方法は上記の通りです。実機での検証は行っていません。テスト結果と評価結果は同梱ファイルを参照してください。
+`POST /api/run` accepts up to 64 KiB of JSON. The example input and expected output are in `public/sample.json` and `expected.json`. SQLite retains the last 100 successful results. The demo uses one shared on-disk store, so use synthetic data. It binds to loopback by default and needs a managed ingress with authentication and request limits for private data or an exposed deployment.
+
+Benchmarks use 100 warm-up calls and 1,000 timed calls against the sample. They exclude HTTP and SQLite overhead. The workflow builds and smoke-tests the image when GitHub Actions executes the workflow.

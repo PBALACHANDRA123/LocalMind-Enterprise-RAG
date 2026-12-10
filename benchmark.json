@@ -1,6 +1,0 @@
-{
-  "top1_accuracy": 1,
-  "queries": 6,
-  "dataset": "original toy corpus",
-  "generation": "extractive; Ollama optional and untested"
-}
