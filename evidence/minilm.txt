@@ -1,0 +1,10 @@
+Semantic matches · verify the quotes {
+  "evidence": [
+    {
+      "source": "hr",
+      "passage": "Employees receive 20 days of annual leave.",
+      "cosine": 0.46121824897099856,
+      "score": 0.4023079325101322
+    }
+  ]
+}

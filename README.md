@@ -44,3 +44,11 @@ Benchmarks use 100 warm-up calls and 1,000 timed calls against the sample. They 
 Install with `python -m pip install -r requirements-files.txt`. Run `python search_files.py "deployment" notes.txt guide.pdf policy.docx` with trusted files. Page numbers refer to PDF pages. Word paragraphs and text files are treated as one page. Citations include character offsets. Tables, scans and access isolation are unsupported. No external model is called. The JSON server has no file upload feature.
 
 Run `python eval_search.py` for the [identifier lookup benchmark](evidence/search.json). This tests exact terms on 100 generated documents, not answer quality or semantic retrieval.
+
+## Optional browser semantic search
+
+[Browser demo](https://pbalachandra123.github.io/demos.html?project=LocalMind-Enterprise-RAG) offers MiniLM embeddings on this device. The first run downloads external weights. Select Semantic search after loading sample text. Up to 50 passages are encoded sequentially. The 0.25 cosine cutoff and 80/20 cosine and lexical weights are provisional. Empty results indicate insufficient matches. Quotes are verbatim. This is an in-memory index, with no cloud accounts or generated answers. Run `node test-semantic.mjs` for deterministic ranking checks.
+
+## Local API controls and load checks
+
+When RUN_TOKEN is set, POST /api/run requires the matching bearer token. Use an API client in this mode. The sample UI sends no credentials. STORE_RESULTS=0 skips SQLite writes for future runs. It does not erase historical results. Neither setting creates user accounts. Keep this development server on loopback with synthetic inputs. Avoid sensitive information in saved runs. Run `python load_check.py` from the repository root to replay the bundled sample against a temporary local SQLite database. See evidence/load.json for measured latency and failures by concurrency level.
