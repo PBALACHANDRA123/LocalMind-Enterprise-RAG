@@ -38,3 +38,9 @@ Benchmarks use 100 warm-up calls and 1,000 timed calls against the sample. They 
 ## Browser demo
 
 [Run the sample engine](https://pbalachandra123.github.io/demos.html?project=LocalMind-Enterprise-RAG). The browser runs the Python engine via WebAssembly. Run locally or use the container for the HTTP API and persistent run history. Successful main-branch CI runs export the smoke-tested image as a GitHub Actions artifact for seven days.
+
+## Local file search
+
+Install with `python -m pip install -r requirements-files.txt`. Run `python search_files.py "deployment" notes.txt guide.pdf policy.docx` with trusted files. Page numbers refer to PDF pages. Word paragraphs and text files are treated as one page. Citations include character offsets. Tables, scans and access isolation are unsupported. No external model is called. The JSON server has no file upload feature.
+
+Run `python eval_search.py` for the [identifier lookup benchmark](evidence/search.json). This tests exact terms on 100 generated documents, not answer quality or semantic retrieval.
