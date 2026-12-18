@@ -33,7 +33,7 @@ npm run build   # dist/server/index.js
 
 ## API
 
-Every `/api` route except `/api/session` requires the platform's signed-in identity (`oai-authenticated-user-id`, supplied by the host).
+Every `/api` route except `/api/session` requires a verified Google session for the configured owner. The public Worker does not accept identity headers as credentials.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
