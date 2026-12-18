@@ -33,3 +33,16 @@ jobs:
           trap 'docker logs portfolio-app; docker rm -f portfolio-app' EXIT
           curl --fail --silent --show-error --max-time 3 --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8000/health
           curl --fail -H 'Content-Type: application/json' --data-binary @public/sample.json http://127.0.0.1:8000/api/run
+  worker-load:
+    name: Local Worker load gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node test/load.mjs
