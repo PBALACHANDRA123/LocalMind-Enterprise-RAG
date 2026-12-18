@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalMind — answers with receipts</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="mark">LM</span> LocalMind</div>
+  <div class="account">
+    <a id="account" href="/signin-with-chatgpt?return_to=/" hidden>Sign in with ChatGPT</a>
+    <span id="who" class="muted">Checking your session…</span>
+  </div>
+</header>
+
+<main>
+  <section class="intro">
+    <h1>Ask your own documents, get the passages back</h1>
+    <p class="lede">Add text documents to your workspace, then ask a question. Every result is an exact passage from your own text with the terms that matched and how much each one counted. No model writes the answer, so there is nothing to hallucinate.</p>
+  </section>
+
+  <section class="grid">
+    <article class="card">
+      <div class="card-head"><h2>Your documents</h2></div>
+      <label for="title">Title</label>
+      <input id="title" type="text" maxlength="120" placeholder="Retention policy">
+      <label for="text">Text</label>
+      <textarea id="text" spellcheck="false" placeholder="Paste the document text. Paragraphs become passages."></textarea>
+      <p class="hint">Up to 50,000 characters per document. Paragraphs are split into passages of about 600 characters.</p>
+      <button id="add" class="primary" type="button">Add document</button>
+      <p id="status" class="status" role="status"></p>
+      <table class="list" id="documents">
+        <thead><tr><th>Title</th><th class="num">Passages</th><th></th></tr></thead>
+        <tbody id="document-rows"></tbody>
+      </table>
+      <p id="empty-docs" class="empty" hidden>No documents yet. Add one above and it becomes searchable immediately.</p>
+    </article>
+
+    <article class="card">
+      <div class="card-head"><h2>Ask</h2></div>
+      <label for="question">Question</label>
+      <input id="question" type="text" maxlength="500" placeholder="What is the retention policy?">
+      <button id="ask" class="primary" type="button">Search passages</button>
+      <p id="ask-status" class="status" role="status"></p>
+      <div id="results"></div>
+      <div class="card-head" style="margin-top:1.2rem"><h2>Recent questions</h2></div>
+      <ul id="searches" class="searches"></ul>
+    </article>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Workspace</h2></div>
+    <div id="stats" class="summary"></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span>BM25 over your own text. No model, no answers invented.</span>
+  <a href="/health">Service health</a>
+</footer>
+</body>
+</html>

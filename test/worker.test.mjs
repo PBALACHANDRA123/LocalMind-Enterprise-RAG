@@ -1,0 +1,206 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {build} from "esbuild";
+import {mkdtempSync, rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
+
+const ORIGIN = "https://localmind.example";
+
+function fakeD1() {
+  const db = new DatabaseSync(":memory:");
+  const statement = (sql, args) => ({
+    async first() {
+      return db.prepare(sql).get(...args) ?? null;
+    },
+    async all() {
+      return {results: db.prepare(sql).all(...args)};
+    },
+    async run() {
+      const info = db.prepare(sql).run(...args);
+      return {success: true, meta: {changes: Number(info.changes)}};
+    }
+  });
+  return {
+    prepare(sql) {
+      return {...statement(sql, []), bind: (...args) => statement(sql, args)};
+    },
+    async batch(statements) {
+      for (const item of statements) await item.run();
+      return [];
+    }
+  };
+}
+
+async function loadWorker() {
+  const dir = mkdtempSync(join(tmpdir(), "localmind-"));
+  const outfile = join(dir, "worker.mjs");
+  await build({
+    entryPoints: ["hosting/worker.mjs"],
+    bundle: true,
+    format: "esm",
+    platform: "browser",
+    outfile,
+    loader: {".html": "text", ".css": "text", ".client": "text"}
+  });
+  const module = await import(new URL(`file://${outfile}`).href + `?t=${Date.now()}`);
+  return {worker: module.default, cleanup: () => rmSync(dir, {recursive: true, force: true})};
+}
+
+const as = owner => ({"oai-authenticated-user-id": owner, "Content-Type": "application/json"});
+const POLICY = {
+  title: "Retention policy",
+  text: "Retention policy requires deletion of customer records thirty days after the account closes.\n\nBackups are kept for ninety days and are encrypted at rest."
+};
+const NETWORK = {title: "Network notes", text: "Restart the gateway after maintenance. Never expose the admin port to the internet."};
+
+const addDoc = (worker, env, owner, doc) => worker.fetch(new Request(`${ORIGIN}/api/documents`, {
+  method: "POST", headers: as(owner), body: JSON.stringify(doc)
+}), env);
+
+const search = (worker, env, owner, question) => worker.fetch(new Request(`${ORIGIN}/api/search`, {
+  method: "POST", headers: as(owner), body: JSON.stringify({question})
+}), env);
+
+test("session, health, assets and metrics", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1()};
+  try {
+    assert.deepEqual(await (await worker.fetch(new Request(`${ORIGIN}/api/session`), env)).json(), {signedIn: false});
+    const health = await worker.fetch(new Request(`${ORIGIN}/health`), env);
+    assert.equal(health.status, 200);
+    assert.equal((await health.json()).db, true);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/`), env)).status, 200);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/app.js`), env)).status, 200);
+    assert.match(await (await worker.fetch(new Request(`${ORIGIN}/metrics`), env)).text(), /localmind_requests_total/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("the workspace is closed without an identity", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1()};
+  try {
+    for (const path of ["/api/documents", "/api/search", "/api/searches", "/api/stats"]) {
+      const response = await worker.fetch(new Request(ORIGIN + path, {method: path === "/api/search" ? "POST" : "GET"}), env);
+      assert.equal(response.status, 401, path);
+      assert.match((await response.json()).error, /Sign in/);
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test("a document is indexed into passages and answers a question", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1()};
+  try {
+    const created = await addDoc(worker, env, "owner-a", POLICY);
+    assert.equal(created.status, 201);
+    const body = await created.json();
+    assert.equal(body.document.passages, 2);
+
+    const docs = await (await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: as("owner-a")}), env)).json();
+    assert.equal(docs.documents.length, 1);
+    assert.equal(docs.documents[0].title, "Retention policy");
+
+    const answer = await search(worker, env, "owner-a", "when are customer records deleted?");
+    assert.equal(answer.status, 200);
+    const result = await answer.json();
+    assert.equal(result.results.length, 1);
+    assert.match(result.results[0].text, /deletion of customer records/);
+    assert.match(result.results[0].html, /<mark>/);
+    assert.ok(result.terms.includes("records"));
+    assert.equal(typeof result.tookMs, "number");
+  } finally {
+    cleanup();
+  }
+});
+
+test("one workspace cannot read, search or delete another's documents", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1()};
+  try {
+    const created = await (await addDoc(worker, env, "owner-a", POLICY)).json();
+    const id = created.document.id;
+
+    const list = await (await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: as("owner-b")}), env)).json();
+    assert.equal(list.documents.length, 0);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {headers: as("owner-b")}), env)).status, 404);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {method: "DELETE", headers: as("owner-b")}), env)).status, 404);
+
+    const foreignSearch = await (await search(worker, env, "owner-b", "retention policy")).json();
+    assert.equal(foreignSearch.results.length, 0);
+
+    const own = await (await search(worker, env, "owner-a", "retention policy")).json();
+    assert.equal(own.results.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("deleting a document removes its passages from search", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1()};
+  try {
+    const created = await (await addDoc(worker, env, "owner-a", NETWORK)).json();
+    assert.equal((await (await search(worker, env, "owner-a", "gateway")).json()).results.length, 1);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${created.document.id}`, {method: "DELETE", headers: as("owner-a")}), env)).status, 200);
+    assert.equal((await (await search(worker, env, "owner-a", "gateway")).json()).results.length, 0);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${created.document.id}`, {headers: as("owner-a")}), env)).status, 404);
+  } finally {
+    cleanup();
+  }
+});
+
+test("questions are kept as history and counted in stats", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1()};
+  try {
+    await addDoc(worker, env, "owner-a", POLICY);
+    await search(worker, env, "owner-a", "retention policy");
+    await search(worker, env, "owner-a", "nothing matches this");
+    const searches = await (await worker.fetch(new Request(`${ORIGIN}/api/searches`, {headers: as("owner-a")}), env)).json();
+    assert.equal(searches.searches.length, 2);
+    const stats = await (await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: as("owner-a")}), env)).json();
+    assert.deepEqual(stats, {documents: 1, passages: 2, searches: 2});
+  } finally {
+    cleanup();
+  }
+});
+
+test("bad input is refused with a clear status", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1()};
+  try {
+    const noTitle = await addDoc(worker, env, "owner-a", {title: "", text: "hello"});
+    assert.equal(noTitle.status, 400);
+    const noText = await addDoc(worker, env, "owner-a", {title: "x", text: "   "});
+    assert.equal(noText.status, 400);
+    const empty = await search(worker, env, "owner-a", "   ");
+    assert.equal(empty.status, 400);
+    const wrongType = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {
+      method: "POST", headers: {"oai-authenticated-user-id": "owner-a", "Content-Type": "text/plain"}, body: "x"
+    }), env);
+    assert.equal(wrongType.status, 415);
+  } finally {
+    cleanup();
+  }
+});
+
+test("rate limits one workspace without touching another", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1()};
+  try {
+    let last = 0;
+    for (let i = 0; i < 125; i += 1) {
+      last = (await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: as("noisy")}), env)).status;
+    }
+    assert.equal(last, 429);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: as("quiet")}), env)).status, 200);
+  } finally {
+    cleanup();
+  }
+});
