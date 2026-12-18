@@ -1,0 +1,226 @@
+const $ = id => document.getElementById(id);
+const state = {signedIn: false};
+
+const SAMPLE_TITLE = "Retention policy";
+const SAMPLE_TEXT = [
+  "Retention policy requires deletion of customer records thirty days after the account closes.",
+  "Backups are kept for ninety days and are encrypted at rest.",
+  "",
+  "Network policy: restart the gateway after any maintenance window, and never expose the admin port to the internet."
+].join("\n");
+
+function say(text, kind = "", target = "status") {
+  const node = $(target);
+  node.textContent = text;
+  node.className = `status ${kind}`;
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {cache: "no-store", ...options});
+  const type = response.headers.get("content-type") || "";
+  const body = type.includes("application/json") ? await response.json() : await response.text();
+  if (!response.ok) throw new Error((body && body.error) || `Request failed (${response.status})`);
+  return body;
+}
+
+function chip(text) {
+  const span = document.createElement("span");
+  span.className = "chip";
+  span.textContent = text;
+  return span;
+}
+
+async function loadDocuments() {
+  try {
+    const {documents} = await api("/api/documents");
+    const body = $("document-rows");
+    body.replaceChildren();
+    for (const document of documents) {
+      const tr = document.createElement("tr");
+      const title = document.createElement("td");
+      title.textContent = document.title;
+      const passages = document.createElement("td");
+      passages.className = "num";
+      passages.textContent = String(document.passages);
+      const actions = document.createElement("td");
+      actions.className = "num";
+      const remove = document.createElement("button");
+      remove.className = "delete";
+      remove.type = "button";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", async () => {
+        if (!confirm(`Delete "${document.title}"?`)) return;
+        try {
+          await api(`/api/documents/${document.id}`, {method: "DELETE"});
+          await Promise.all([loadDocuments(), loadStats()]);
+        } catch (error) {
+          say(error.message, "error");
+        }
+      });
+      actions.append(remove);
+      tr.append(title, passages, actions);
+      tr.addEventListener("click", () => preview(document.id));
+      body.append(tr);
+    }
+    $("empty-docs").hidden = documents.length > 0;
+  } catch (error) {
+    say(error.message, "error");
+  }
+}
+
+async function preview(id) {
+  try {
+    const {document} = await api(`/api/documents/${id}`);
+    $("title").value = document.title;
+    $("text").value = document.text;
+    say(`Loaded "${document.title}" - ${document.passages.length} passages. Editing and adding again creates a new document.`);
+  } catch (error) {
+    say(error.message, "error");
+  }
+}
+
+async function addDocument() {
+  const title = $("title").value.trim();
+  const text = $("text").value;
+  if (!title) return say("Give the document a title.", "error");
+  if (!text.trim()) return say("Paste the document text.", "error");
+  $("add").disabled = true;
+  say("Indexing…");
+  try {
+    const {document} = await api("/api/documents", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({title, text})
+    });
+    say(`Added "${document.title}" with ${document.passages} passages.`, "ok");
+    $("title").value = "";
+    $("text").value = "";
+    await Promise.all([loadDocuments(), loadStats()]);
+  } catch (error) {
+    say(error.message, "error");
+  } finally {
+    $("add").disabled = false;
+  }
+}
+
+async function ask() {
+  const question = $("question").value.trim();
+  if (!question) return say("Ask a question first.", "error", "ask-status");
+  $("ask").disabled = true;
+  say("Searching…", "", "ask-status");
+  try {
+    const result = await api("/api/search", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({question})
+    });
+    renderResults(result);
+    say(`${result.results.length} passage${result.results.length === 1 ? "" : "s"} in ${result.tookMs} ms.`, result.results.length ? "ok" : "", "ask-status");
+    await Promise.all([loadSearches(), loadStats()]);
+  } catch (error) {
+    say(error.message, "error", "ask-status");
+  } finally {
+    $("ask").disabled = false;
+  }
+}
+
+function renderResults(result) {
+  const box = $("results");
+  box.replaceChildren();
+  if (!result.results.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "No passage contains those words. Try different terms, or add the document that should answer it.";
+    box.append(empty);
+    return;
+  }
+  for (const item of result.results) {
+    const card = document.createElement("div");
+    card.className = "hit";
+    const head = document.createElement("div");
+    head.className = "hit-head";
+    const title = document.createElement("span");
+    title.className = "hit-title";
+    title.textContent = item.title;
+    const score = document.createElement("span");
+    score.className = "hit-score";
+    score.textContent = `score ${item.score}`;
+    head.append(title, score);
+    const body = document.createElement("p");
+    body.className = "hit-text";
+    body.innerHTML = item.html;
+    const terms = document.createElement("div");
+    terms.className = "tags";
+    for (const contribution of item.contributions) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = `${contribution.term} ×${contribution.tf} (+${contribution.weight})`;
+      terms.append(tag);
+    }
+    card.append(head, body, terms);
+    box.append(card);
+  }
+}
+
+async function loadSearches() {
+  try {
+    const {searches} = await api("/api/searches");
+    const list = $("searches");
+    list.replaceChildren();
+    for (const item of searches) {
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.className = "link";
+      button.type = "button";
+      button.textContent = item.question;
+      button.addEventListener("click", () => { $("question").value = item.question; ask(); });
+      const meta = document.createElement("span");
+      meta.className = "muted";
+      meta.textContent = ` ${item.hits} hit${item.hits === 1 ? "" : "s"}`;
+      li.append(button, meta);
+      list.append(li);
+    }
+    if (!searches.length) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "No questions yet.";
+      list.append(li);
+    }
+  } catch { /* optional */ }
+}
+
+async function loadStats() {
+  try {
+    const data = await api("/api/stats");
+    const box = $("stats");
+    box.replaceChildren();
+    box.append(chip(`${data.documents} document${data.documents === 1 ? "" : "s"}`), chip(`${data.passages} passages`), chip(`${data.searches} question${data.searches === 1 ? "" : "s"}`));
+  } catch { /* optional */ }
+}
+
+async function boot() {
+  try {
+    const session = await api("/api/session");
+    state.signedIn = session.signedIn;
+  } catch {
+    state.signedIn = false;
+  }
+  $("who").textContent = state.signedIn ? "Signed in" : "Not signed in";
+  if (!state.signedIn) {
+    $("account").hidden = false;
+    $("add").disabled = true;
+    $("ask").disabled = true;
+    say("Sign in with ChatGPT to keep your own document workspace.", "error");
+    return;
+  }
+  $("account").hidden = true;
+  $("title").value = SAMPLE_TITLE;
+  $("text").value = SAMPLE_TEXT;
+  say("Add the example document, then ask a question about it.");
+  await Promise.all([loadDocuments(), loadSearches(), loadStats()]);
+}
+
+$("add").addEventListener("click", addDocument);
+$("ask").addEventListener("click", ask);
+$("question").addEventListener("keydown", event => { if (event.key === "Enter") ask(); });
+boot();

@@ -1,54 +1,61 @@
 # LocalMind Enterprise RAG
 
-Search a local corpus and inspect the passages used as evidence.
+Ask your own documents a question and get the passages back, with the terms that matched and how much each one counted. No model writes the answer, so there is nothing to hallucinate.
 
-This offline extractive demo ranks English text with BM25 and returns verbatim passages with source IDs. It does not call a generative model or ingest PDF files. English tokenization and ranking are designed for the bundled sample rather than multilingual production use.
+The original Python demo is still here and still tested. The product is the hosted Worker in `hosting/`.
 
-## Run locally
+## What it does
 
-Use Python 3.11 or later. The core demo uses only the Python standard library.
+- **Indexes your documents into passages.** Paragraphs are split at blank lines, long paragraphs at sentence boundaries, so a result is a readable passage rather than a whole file.
+- **Searches with BM25.** k1 = 1.2, b = 0.75, stopwords removed, scores reported per passage. Each result lists the query terms that matched, how often they occurred and how much each contributed, so a reader can see why it ranked where it did.
+- **Cites exactly.** A result is the verbatim passage plus its document title, with matches highlighted and everything else escaped.
+- **Keeps a private workspace.** Documents, passages, questions and history are scoped to the signed-in account; another account gets a 404 and searches never cross workspaces.
+- **Remembers questions.** Recent questions are one click away, with the number of hits each returned.
+
+## What it does not do
+
+- **No generated answer.** It returns passages, not prose. That is deliberate: there is no model in this path and nothing to hallucinate.
+- **No embeddings or semantic search.** Matching is lexical; a question has to share words with the text. Synonyms are not bridged.
+- **No file uploads.** You paste text. PDF and DOCX reading are not included here.
+- **No multi-user collections, roles or sharing.**
+- **Scoped for a workspace, not a corpus.** A search scores up to 4,000 passages and returns the best 20.
+
+## Run it locally
 
 ```sh
-python app.py
+npm ci
+npm run check
+npm test        # ranking, passage splitting, isolation, history, limits
+npm run build   # dist/server/index.js
 ```
 
-Open http://127.0.0.1:8000 to edit the checked-in sample and run the analysis.
+`npx wrangler dev` with a D1 binding named `DB` runs it locally. The Python demo is unchanged: `python app.py`.
 
-```sh
-python -m unittest -v
-python benchmark.py
-docker build -t portfolio-app .
-docker run --rm -p 127.0.0.1:8000:8000 -v portfolio-data:/data portfolio-app
-```
+## API
 
-## Architecture
+Every `/api` route except `/api/session` requires the platform's signed-in identity (`oai-authenticated-user-id`, supplied by the host).
 
-```mermaid
-flowchart LR
-  Browser[Browser] --> API[HTTP JSON API]
-  API --> Engine[Analysis engine]
-  API --> Store[SQLite run history]
-  Tests[Tests and benchmark] --> Engine
-```
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/session` | `{signedIn}` |
+| POST | `/api/documents` | `{title, text}` -> indexed document |
+| GET | `/api/documents` | Documents with passage counts |
+| GET | `/api/documents/:id` | One document with its passages |
+| DELETE | `/api/documents/:id` | Remove a document and its passages |
+| POST | `/api/search` | `{question, limit}` -> ranked passages with contributions |
+| GET | `/api/searches` | Recent questions |
+| GET | `/api/stats` | Document, passage and question counts |
+| GET | `/health` | `{ok, db, version}`; `503` when D1 is unreachable |
+| GET | `/metrics` | Request counters |
 
-`POST /api/run` accepts up to 64 KiB of JSON. The example input and expected output are in `public/sample.json` and `expected.json`. SQLite retains the last 100 successful results. The demo uses one shared on-disk store, so use synthetic data. It binds to loopback by default and needs a managed ingress with authentication and request limits for private data or an exposed deployment.
+Limits: 64 KiB request body, 50,000 characters per document, 60 passages per document, 500 characters per question, 120 requests per account per minute.
 
-Benchmarks use 100 warm-up calls and 1,000 timed calls against the sample. They exclude HTTP and SQLite overhead. The workflow builds and smoke-tests the image when GitHub Actions executes the workflow.
+## Data
 
-## Browser demo
+`documents`, `passages` and `searches` in D1, every row carrying `owner_id`. See `drizzle/0001_workspace.sql`; the Worker creates the same schema on first use.
 
-[Run the sample engine](https://pbalachandra123.github.io/demos.html?project=LocalMind-Enterprise-RAG). The browser runs the Python engine via WebAssembly. Run locally or use the container for the HTTP API and persistent run history. Successful main-branch CI runs export the smoke-tested image as a GitHub Actions artifact for seven days.
+## Tests
 
-## Local file search
+14 tests: tokenising and stopwords, paragraph and long-paragraph splitting, ranking order and per-term contributions, no-match behaviour, validation, highlight escaping, identity requirement, cross-workspace isolation on read/search/delete, deletion removing passages from search, question history, stats, and rate limits.
 
-Install with `python -m pip install -r requirements-files.txt`. Run `python search_files.py "deployment" notes.txt guide.pdf policy.docx` with trusted files. Page numbers refer to PDF pages. Word paragraphs and text files are treated as one page. Citations include character offsets. Tables, scans and access isolation are unsupported. No external model is called. The JSON server has no file upload feature.
-
-Run `python eval_search.py` for the [identifier lookup benchmark](evidence/search.json). This tests exact terms on 100 generated documents, not answer quality or semantic retrieval.
-
-## Optional browser semantic search
-
-[Browser demo](https://pbalachandra123.github.io/demos.html?project=LocalMind-Enterprise-RAG) offers MiniLM embeddings on this device. The first run downloads external weights. Select Semantic search after loading sample text. Up to 50 passages are encoded sequentially. The 0.25 cosine cutoff and 80/20 cosine and lexical weights are provisional. Empty results indicate insufficient matches. Quotes are verbatim. This is an in-memory index, with no cloud accounts or generated answers. Run `node test-semantic.mjs` for deterministic ranking checks.
-
-## Local API controls and load checks
-
-When RUN_TOKEN is set, POST /api/run requires the matching bearer token. Use an API client in this mode. The sample UI sends no credentials. STORE_RESULTS=0 skips SQLite writes for future runs. It does not erase historical results. Neither setting creates user accounts. Keep this development server on loopback with synthetic inputs. Avoid sensitive information in saved runs. Run `python load_check.py` from the repository root to replay the bundled sample against a temporary local SQLite database. See evidence/load.json for measured latency and failures by concurrency level.
+MIT.
