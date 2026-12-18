@@ -35,13 +35,13 @@ async function loadDocuments() {
     const {documents} = await api("/api/documents");
     const body = $("document-rows");
     body.replaceChildren();
-    for (const document of documents) {
+    for (const doc of documents) {
       const tr = document.createElement("tr");
       const title = document.createElement("td");
-      title.textContent = document.title;
+      title.textContent = doc.title;
       const passages = document.createElement("td");
       passages.className = "num";
-      passages.textContent = String(document.passages);
+      passages.textContent = String(doc.passages);
       const actions = document.createElement("td");
       actions.className = "num";
       const remove = document.createElement("button");
@@ -49,9 +49,9 @@ async function loadDocuments() {
       remove.type = "button";
       remove.textContent = "Delete";
       remove.addEventListener("click", async () => {
-        if (!confirm(`Delete "${document.title}"?`)) return;
+        if (!confirm(`Delete "${doc.title}"?`)) return;
         try {
-          await api(`/api/documents/${document.id}`, {method: "DELETE"});
+          await api(`/api/documents/${doc.id}`, {method: "DELETE"});
           await Promise.all([loadDocuments(), loadStats()]);
         } catch (error) {
           say(error.message, "error");
@@ -59,7 +59,7 @@ async function loadDocuments() {
       });
       actions.append(remove);
       tr.append(title, passages, actions);
-      tr.addEventListener("click", () => preview(document.id));
+      tr.addEventListener("click", () => preview(doc.id));
       body.append(tr);
     }
     $("empty-docs").hidden = documents.length > 0;
@@ -199,21 +199,32 @@ async function loadStats() {
 }
 
 async function boot() {
+  let session = {};
   try {
-    const session = await api("/api/session");
+    session = await api("/api/session");
     state.signedIn = session.signedIn;
   } catch {
     state.signedIn = false;
   }
-  $("who").textContent = state.signedIn ? "Signed in" : "Not signed in";
+  const onCloudflare = location.hostname.endsWith(".workers.dev");
+  $("who").textContent = state.signedIn ? (session.email || "Signed in") : "Not signed in";
   if (!state.signedIn) {
     $("account").hidden = false;
+    if (onCloudflare) {
+      $("account").textContent = "Sign in with Google";
+      $("account").href = session.loginUrl || "/auth/login";
+      say("Sign in with Google to keep your own document workspace.", "error");
+    } else {
+      $("account").textContent = "Sign in with ChatGPT";
+      $("account").href = "/signin-with-chatgpt?return_to=/";
+      say("Sign in with ChatGPT to keep your own document workspace.", "error");
+    }
     $("add").disabled = true;
     $("ask").disabled = true;
-    say("Sign in with ChatGPT to keep your own document workspace.", "error");
     return;
   }
   $("account").hidden = true;
+  $("signout").hidden = false;
   $("title").value = SAMPLE_TITLE;
   $("text").value = SAMPLE_TEXT;
   say("Add the example document, then ask a question about it.");

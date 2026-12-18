@@ -5,6 +5,7 @@ import {mkdtempSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
+import {signSession} from "../hosting/auth.mjs";
 
 const ORIGIN = "https://localmind.example";
 
@@ -67,7 +68,7 @@ test("session, health, assets and metrics", async () => {
   const {worker, cleanup} = await loadWorker();
   const env = {DB: fakeD1()};
   try {
-    assert.deepEqual(await (await worker.fetch(new Request(`${ORIGIN}/api/session`), env)).json(), {signedIn: false});
+    assert.deepEqual(await (await worker.fetch(new Request(`${ORIGIN}/api/session`), env)).json(), {signedIn: false, authMode: "none", email: null, loginUrl: "/auth/login", logoutUrl: "/auth/logout"});
     const health = await worker.fetch(new Request(`${ORIGIN}/health`), env);
     assert.equal(health.status, 200);
     assert.equal((await health.json()).db, true);
@@ -200,6 +201,37 @@ test("rate limits one workspace without touching another", async () => {
     }
     assert.equal(last, 429);
     assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: as("quiet")}), env)).status, 200);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a signed Google session cookie is the owner, and only for the owner address", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1(), SESSION_SECRET: "test-secret"};
+  const future = Math.floor(Date.now() / 1000) + 3600;
+  try {
+    const mine = await signSession("test-secret", {email: "pbalachandra002@gmail.com", exp: future});
+    const session = await worker.fetch(new Request(`${ORIGIN}/api/session`, {headers: {cookie: `app_session=${mine}`}}), env);
+    assert.deepEqual(await session.json(), {signedIn: true, authMode: "google", email: "pbalachandra002@gmail.com", loginUrl: "/auth/login", logoutUrl: "/auth/logout"});
+    const other = await signSession("test-secret", {email: "someone@example.com", exp: future});
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: {cookie: `app_session=${other}`}}), env)).status, 401);
+    const tampered = mine.slice(0, -3) + "abc";
+    assert.equal((await (await worker.fetch(new Request(`${ORIGIN}/api/session`, {headers: {cookie: `app_session=${tampered}`}}), env)).json()).signedIn, false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("the sign-in routes exist and refuse a callback without a matching state", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = {DB: fakeD1(), SESSION_SECRET: "s", GOOGLE_CLIENT_ID: "client-1", GOOGLE_CLIENT_SECRET: "shh"};
+  try {
+    const login = await worker.fetch(new Request(`${ORIGIN}/auth/login`), env);
+    assert.equal(login.status, 302);
+    assert.equal(new URL(login.headers.get("location")).hostname, "accounts.google.com");
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/auth/callback?code=x&state=y`), env)).status, 400);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/auth/logout`), env)).status, 302);
   } finally {
     cleanup();
   }
