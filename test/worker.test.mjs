@@ -49,20 +49,28 @@ async function loadWorker() {
   return {worker: module.default, cleanup: () => rmSync(dir, {recursive: true, force: true})};
 }
 
-const as = owner => ({"oai-authenticated-user-id": owner, "Content-Type": "application/json"});
+const TEST_SECRET = "local-test-secret";
+const emailFor = owner => `${owner}@example.test`;
+const envFor = (env, owner) => ({...env, SESSION_SECRET: TEST_SECRET, ALLOWED_EMAIL: emailFor(owner)});
+
+async function as(owner, contentType = "application/json") {
+  const token = await signSession(TEST_SECRET, {email: emailFor(owner), exp: 4102444800});
+  return {Cookie: `app_session=${token}`, "Content-Type": contentType};
+}
+
 const POLICY = {
   title: "Retention policy",
   text: "Retention policy requires deletion of customer records thirty days after the account closes.\n\nBackups are kept for ninety days and are encrypted at rest."
 };
 const NETWORK = {title: "Network notes", text: "Restart the gateway after maintenance. Never expose the admin port to the internet."};
 
-const addDoc = (worker, env, owner, doc) => worker.fetch(new Request(`${ORIGIN}/api/documents`, {
-  method: "POST", headers: as(owner), body: JSON.stringify(doc)
-}), env);
+const addDoc = async (worker, env, owner, doc) => worker.fetch(new Request(`${ORIGIN}/api/documents`, {
+  method: "POST", headers: await as(owner), body: JSON.stringify(doc)
+}), envFor(env, owner));
 
-const search = (worker, env, owner, question) => worker.fetch(new Request(`${ORIGIN}/api/search`, {
-  method: "POST", headers: as(owner), body: JSON.stringify({question})
-}), env);
+const search = async (worker, env, owner, question) => worker.fetch(new Request(`${ORIGIN}/api/search`, {
+  method: "POST", headers: await as(owner), body: JSON.stringify({question})
+}), envFor(env, owner));
 
 test("session, health, assets and metrics", async () => {
   const {worker, cleanup} = await loadWorker();
@@ -103,7 +111,7 @@ test("a document is indexed into passages and answers a question", async () => {
     const body = await created.json();
     assert.equal(body.document.passages, 2);
 
-    const docs = await (await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: as("owner-a")}), env)).json();
+    const docs = await (await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: await as("owner-a")}), envFor(env, "owner-a"))).json();
     assert.equal(docs.documents.length, 1);
     assert.equal(docs.documents[0].title, "Retention policy");
 
@@ -127,10 +135,10 @@ test("one workspace cannot read, search or delete another's documents", async ()
     const created = await (await addDoc(worker, env, "owner-a", POLICY)).json();
     const id = created.document.id;
 
-    const list = await (await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: as("owner-b")}), env)).json();
+    const list = await (await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers: await as("owner-b")}), envFor(env, "owner-b"))).json();
     assert.equal(list.documents.length, 0);
-    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {headers: as("owner-b")}), env)).status, 404);
-    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {method: "DELETE", headers: as("owner-b")}), env)).status, 404);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {headers: await as("owner-b")}), envFor(env, "owner-b"))).status, 404);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${id}`, {method: "DELETE", headers: await as("owner-b")}), envFor(env, "owner-b"))).status, 404);
 
     const foreignSearch = await (await search(worker, env, "owner-b", "retention policy")).json();
     assert.equal(foreignSearch.results.length, 0);
@@ -148,9 +156,9 @@ test("deleting a document removes its passages from search", async () => {
   try {
     const created = await (await addDoc(worker, env, "owner-a", NETWORK)).json();
     assert.equal((await (await search(worker, env, "owner-a", "gateway")).json()).results.length, 1);
-    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${created.document.id}`, {method: "DELETE", headers: as("owner-a")}), env)).status, 200);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${created.document.id}`, {method: "DELETE", headers: await as("owner-a")}), envFor(env, "owner-a"))).status, 200);
     assert.equal((await (await search(worker, env, "owner-a", "gateway")).json()).results.length, 0);
-    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${created.document.id}`, {headers: as("owner-a")}), env)).status, 404);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents/${created.document.id}`, {headers: await as("owner-a")}), envFor(env, "owner-a"))).status, 404);
   } finally {
     cleanup();
   }
@@ -163,9 +171,9 @@ test("questions are kept as history and counted in stats", async () => {
     await addDoc(worker, env, "owner-a", POLICY);
     await search(worker, env, "owner-a", "retention policy");
     await search(worker, env, "owner-a", "nothing matches this");
-    const searches = await (await worker.fetch(new Request(`${ORIGIN}/api/searches`, {headers: as("owner-a")}), env)).json();
+    const searches = await (await worker.fetch(new Request(`${ORIGIN}/api/searches`, {headers: await as("owner-a")}), envFor(env, "owner-a"))).json();
     assert.equal(searches.searches.length, 2);
-    const stats = await (await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: as("owner-a")}), env)).json();
+    const stats = await (await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: await as("owner-a")}), envFor(env, "owner-a"))).json();
     assert.deepEqual(stats, {documents: 1, passages: 2, searches: 2});
   } finally {
     cleanup();
@@ -183,8 +191,8 @@ test("bad input is refused with a clear status", async () => {
     const empty = await search(worker, env, "owner-a", "   ");
     assert.equal(empty.status, 400);
     const wrongType = await worker.fetch(new Request(`${ORIGIN}/api/documents`, {
-      method: "POST", headers: {"oai-authenticated-user-id": "owner-a", "Content-Type": "text/plain"}, body: "x"
-    }), env);
+      method: "POST", headers: await as("owner-a", "text/plain"), body: "x"
+    }), envFor(env, "owner-a"));
     assert.equal(wrongType.status, 415);
   } finally {
     cleanup();
@@ -197,10 +205,10 @@ test("rate limits one workspace without touching another", async () => {
   try {
     let last = 0;
     for (let i = 0; i < 125; i += 1) {
-      last = (await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: as("noisy")}), env)).status;
+      last = (await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: await as("noisy")}), envFor(env, "noisy"))).status;
     }
     assert.equal(last, 429);
-    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: as("quiet")}), env)).status, 200);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/stats`, {headers: await as("quiet")}), envFor(env, "quiet"))).status, 200);
   } finally {
     cleanup();
   }
@@ -232,6 +240,29 @@ test("the sign-in routes exist and refuse a callback without a matching state", 
     assert.equal(new URL(login.headers.get("location")).hostname, "accounts.google.com");
     assert.equal((await worker.fetch(new Request(`${ORIGIN}/auth/callback?code=x&state=y`), env)).status, 400);
     assert.equal((await worker.fetch(new Request(`${ORIGIN}/auth/logout`), env)).status, 302);
+  } finally {
+    cleanup();
+  }
+});
+
+
+test("the fixed Worker ignores forwarded identity metadata and preserves Google sessions", async () => {
+  const {worker, cleanup} = await loadWorker();
+  const env = envFor({DB: fakeD1()}, "fixture");
+  try {
+    // Run in process with synthetic data only.
+    for (const name of ["oai-authenticated-user-id", "cf-access-authenticated-user-email"]) {
+      const headers = {[name]: "untrusted@example.test"};
+      assert.equal((await worker.fetch(new Request(`${ORIGIN}/api/documents`, {headers}), env)).status, 401);
+      const session = await worker.fetch(new Request(`${ORIGIN}/api/session`, {headers}), env);
+      assert.equal((await session.json()).signedIn, false);
+      const signed = await worker.fetch(new Request(`${ORIGIN}/api/session`, {
+        headers: {...headers, ...await as("fixture")}
+      }), env);
+      const body = await signed.json();
+      assert.equal(body.authMode, "google");
+      assert.equal(body.email, emailFor("fixture"));
+    }
   } finally {
     cleanup();
   }
