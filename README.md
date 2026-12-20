@@ -1,5 +1,11 @@
 # LocalMind Enterprise RAG
 
+[Live app](https://localmind-enterprise-rag.pbalachandra002.workers.dev/) · [Code](https://github.com/PBALACHANDRA123/LocalMind-Enterprise-RAG)
+
+Sign-in is limited to one Google account, so the screenshot is the running console rather than a public demo.
+
+![A question answered with passages: scores, the matched terms and how much each one counted](docs/screenshots/console.png)
+
 Ask your own documents a question and get the passages back, with the terms that matched and how much each one counted. No model writes the answer, so there is nothing to hallucinate.
 
 The original Python demo is still here and still tested. The product is the hosted Worker in `hosting/`.
